@@ -1,6 +1,6 @@
 # OpenVIBES agent installer for Windows (https://openvibes-project.github.io/install.ps1).
 #   & ([scriptblock]::Create((irm https://openvibes-project.github.io/install.ps1))) ADDRESS[:PORT] 'KEY'
-# in PowerShell as administrator installs the newest agent and enrolls it with
+# in PowerShell as administrator installs the agent and enrolls it with
 # the platform at ADDRESS. The console's Enrollment page gives the line; KEY is
 # the enrollment token (43 characters), then the platform's CA certificate
 # (base64url of its DER). The CA travels in the line because the platform
@@ -10,9 +10,11 @@
 param([string]$Platform, [string]$Key)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # 5.1's progress bar slows downloads
-# Test hook (tests/test-install-ps1.ps1): another place for the release's files.
-$releases = 'https://github.com/openvibes-project/openvibes-agent/releases/latest/download'
-if ($env:OPENVIBES_RELEASES) { $releases = $env:OPENVIBES_RELEASES }
+$site = 'https://openvibes-project.github.io'
+# The newest agent release's MSI. Publishing (scripts/build-repo.sh) checks its
+# signature by the OpenVIBES package key, then writes these two lines.
+$msiName = 'unset'
+$msiSha256 = 'unset'
 
 function Say([string]$text) { Write-Host "openvibes install: $text" }
 function Stop-Install([string]$text) { throw "openvibes install: $text" }
@@ -38,22 +40,27 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Stop-Install 'open PowerShell as administrator and paste the line again'
 }
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { Stop-Install 'the agent is for 64-bit (x64) Windows' }
+if ($msiSha256 -cnotmatch '^[0-9a-f]{64}$') { Stop-Install 'no Windows agent is published yet' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-# Not the user's own Temp: a program without administrator rights could swap
-# the MSI there between the check and the install.
-$work = Join-Path $env:SystemRoot ('Temp\openvibes-' + [guid]::NewGuid())
-New-Item -ItemType Directory $work | Out-Null
+# A folder only administrators and SYSTEM can touch, made that way in one
+# step: any user may add files to a plain folder in C:\Windows\Temp, and
+# could swap the MSI between the check and the install. Its place comes from
+# Windows, not from variables the user can set.
+$windows = [Environment]::GetFolderPath('Windows')
+$work = Join-Path $windows ('Temp\openvibes-' + [guid]::NewGuid())
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    [void][IO.FileSystemAclExtensions]::CreateDirectory($acl, $work)
+} else {
+    [void][IO.Directory]::CreateDirectory($work, $acl)
+}
 try {
-    $sums = Join-Path $work 'SHA256SUMS'
-    Invoke-WebRequest -UseBasicParsing "$releases/SHA256SUMS" -OutFile $sums
-    $line = @(Get-Content $sums | Where-Object { $_ -cmatch '^[0-9a-f]{64}  openvibes-agent-[0-9][0-9.]*-x64\.msi$' })
-    if ($line.Count -ne 1) { Stop-Install 'the newest agent release has no Windows installer' }
-    $want, $name = $line[0] -split '  '
-    $msi = Join-Path $work $name
-    Say "downloading $name"
-    Invoke-WebRequest -UseBasicParsing "$releases/$name" -OutFile $msi
-    if ((Get-FileHash -Algorithm SHA256 $msi).Hash -ne $want) { Stop-Install "$name does not match its SHA-256" }
+    $msi = Join-Path $work $msiName
+    Say "downloading $msiName"
+    Invoke-WebRequest -UseBasicParsing "$site/windows/$msiName" -OutFile $msi
+    if ((Get-FileHash -Algorithm SHA256 $msi).Hash -ne $msiSha256) { Stop-Install "$msiName does not match its SHA-256" }
 
     # The MSI takes the CA from beside itself, only with its fingerprint.
     $pem = "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($der, 'InsertLineBreaks') + "`n-----END CERTIFICATE-----`n"
@@ -61,7 +68,7 @@ try {
     $sha = [Security.Cryptography.SHA256]::Create()
     $fingerprint = [BitConverter]::ToString($sha.ComputeHash($der)).Replace('-', '')
     Say 'installing'
-    $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList `
+    $run = Start-Process (Join-Path ([Environment]::SystemDirectory) 'msiexec.exe') -Wait -PassThru -ArgumentList `
         "/i `"$msi`" /qn PLATFORM_URL=https://$Platform PLATFORM_CA_SHA256=$fingerprint ENROLLMENT_TOKEN=$token"
     if ($run.ExitCode -notin 0, 3010) {
         Stop-Install "the installer failed (msiexec $($run.ExitCode)); the reason is in Event Viewer, Windows Logs, Application"

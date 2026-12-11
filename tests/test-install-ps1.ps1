@@ -1,6 +1,7 @@
 # install.ps1 on a real Windows (CI job "Windows installer"), in Windows
-# PowerShell 5.1 as administrator, the way the console's line runs it. DIR is
-# an agent release's files (SHA256SUMS and the MSI), served here over HTTP.
+# PowerShell 5.1 as administrator, the way the console's line runs it. DIR
+# holds a released MSI, served here over HTTP beside a copy of install.ps1
+# that points here and pins it, as publishing does.
 #   powershell -ExecutionPolicy Restricted cannot run this file; the line itself can.
 param([Parameter(Mandatory = $true)][string]$Dir)
 $ErrorActionPreference = 'Stop'
@@ -9,13 +10,21 @@ $data = Join-Path $env:ProgramData 'OpenVIBES\Agent'
 function Fail($text) { throw "test-install-ps1: $text" }
 
 $web = Join-Path $env:TEMP ('ov-web-' + [guid]::NewGuid())
-Copy-Item -Recurse $Dir $web
-Copy-Item (Join-Path $root 'install.ps1') $web
+$site = 'http://127.0.0.1:8123'
+New-Item -ItemType Directory $web | Out-Null
+Copy-Item -Recurse $Dir (Join-Path $web 'windows')
+$msi = Get-Item (Join-Path $web 'windows\openvibes-agent-*-x64.msi')
+function Publish([string]$name, [string]$sha) {
+    $text = (Get-Content -Raw (Join-Path $root 'install.ps1')).Replace("'https://openvibes-project.github.io'", "'$site'")
+    $text = $text.Replace("`$msiName = 'unset'", "`$msiName = '$name'").Replace("`$msiSha256 = 'unset'", "`$msiSha256 = '$sha'")
+    [IO.File]::WriteAllText((Join-Path $web 'install.ps1'), $text)
+}
+$good = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLower()
+Publish $msi.Name $good
 $server = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '-d', "`"$web`"" -PassThru -WindowStyle Hidden
-$env:OPENVIBES_RELEASES = 'http://127.0.0.1:8123'
 try {
     foreach ($i in 1..30) {
-        try { Invoke-WebRequest -UseBasicParsing "$env:OPENVIBES_RELEASES/SHA256SUMS" | Out-Null; break } catch { Start-Sleep 1 }
+        try { Invoke-WebRequest -UseBasicParsing "$site/install.ps1" | Out-Null; break } catch { Start-Sleep 1 }
     }
     $cert = New-SelfSignedCertificate -DnsName 'platform.invalid' -CertStoreLocation Cert:\LocalMachine\My
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)"
@@ -27,7 +36,7 @@ try {
 
     # As the console's line, in a new Windows PowerShell under the strictest policy.
     function Run-Line([string]$address, [string]$k) {
-        $line = "& ([scriptblock]::Create((irm $env:OPENVIBES_RELEASES/install.ps1))) $address '$k'"
+        $line = "& ([scriptblock]::Create((irm $site/install.ps1))) $address '$k'"
         $ErrorActionPreference = 'Continue'
         $out = & powershell.exe -NoProfile -ExecutionPolicy Restricted -Command $line 2>&1 | Out-String
         # Wrapped at the console's width.
@@ -42,14 +51,22 @@ try {
     Refused 'a cut key' 'the key is not complete' '192.0.2.10' $key.Substring(0, $key.Length - 9)
     Refused 'a token alone' 'the key is not complete' '192.0.2.10' $token
     Refused 'an address that is not one' 'is not an address' 'https://192.0.2.10' $key
-    $sums = Join-Path $web 'SHA256SUMS'
-    $good = Get-Content -Raw $sums
-    $name = (Get-ChildItem $web -Filter 'openvibes-agent-*-x64.msi').Name
-    [IO.File]::WriteAllText($sums, ($good -replace "[0-9a-f]{64}  $([regex]::Escape($name))", (('0' * 64) + "  $name")))
-    Refused 'an MSI that is not the release''s' 'does not match its SHA-256' '192.0.2.10' $key
-    [IO.File]::WriteAllText($sums, ('0' * 64) + "  openvibes-agent-install`n")
-    Refused 'a release without an MSI' 'has no Windows installer' '192.0.2.10' $key
-    [IO.File]::WriteAllText($sums, $good)
+    Publish $msi.Name ('0' * 64)
+    Refused 'an MSI that is not the published one' 'does not match its SHA-256' '192.0.2.10' $key
+    Publish 'unset' 'unset'
+    Refused 'a site without an MSI' 'no Windows agent is published yet' '192.0.2.10' $key
+    Publish $msi.Name $good
+
+    # The work folder: nobody but administrators and SYSTEM.
+    $sddl = [regex]::Match((Get-Content -Raw (Join-Path $root 'install.ps1')), "SddlForm\('([^']+)'\)").Groups[1].Value
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm($sddl)
+    $probe = Join-Path $env:SystemRoot ('Temp\ov-probe-' + [guid]::NewGuid())
+    [void][IO.Directory]::CreateDirectory($probe, $acl)
+    $who = (Get-Acl $probe).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique
+    Remove-Item $probe
+    if ("$who" -ne 'S-1-5-18 S-1-5-32-544') { Fail "the work folder is open to: $who" }
+    Write-Host 'ok the work folder is for administrators and SYSTEM only'
 
     $out = Run-Line '192.0.2.10:18500' $key
     if ($out -notlike '*done. This host appears*') { Fail "install: $out" }

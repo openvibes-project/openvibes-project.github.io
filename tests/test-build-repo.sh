@@ -44,6 +44,11 @@ arch() { # NAME DIR [unsigned [VERSION]]: a minimal Arch package (VERSION-1, def
     (cd "$w" && bsdtar -cf - .PKGINFO usr | zstd -q -o "$p")
     [[ ${3:-} == unsigned ]] || gpg --batch --pinentry-mode loopback --passphrase pw --detach-sign --output "$p.sig" "$p"
 }
+msi() { # VERSION DIR [unsigned]: a made-up MSI, signed with the test key unless "unsigned"
+    local p=$2/openvibes-agent-$1-x64.msi
+    mkdir -p "$2"; echo "msi $1" > "$p"
+    [[ ${3:-} == unsigned ]] || gpg --batch --pinentry-mode loopback --passphrase pw --detach-sign --output "$p.sig" "$p"
+}
 site() { # DIR: a copy of this repository's site sources with the test key
     local dir=$1
     mkdir -p "$dir"
@@ -62,6 +67,7 @@ printf '%s' "$KEY" | gpg --batch --quiet --pinentry-mode loopback --passphrase p
 site "$T/src1"; package one "$T/site1/$repo"; package two "$T/site1/$repo"
 package openvibes-agent "$T/site1/$repo"
 deb one "$T/site1/deb"; arch one "$T/site1/arch/x86_64"
+msi 0.9.0 "$T/site1/windows"; msi 0.10.0 "$T/site1/windows"
 arch multi "$T/site1/arch/x86_64" signed 9; arch multi "$T/site1/arch/x86_64" signed 10
 bash "$ROOT/scripts/sign-rpms.sh" "$T/site1/$repo" "$T/key.pub"
 (cd "$T/src1" && bash "$ROOT/scripts/build-repo.sh" "$T/site1" openvibes.gpg) || { echo "FAIL: a signed set was refused"; exit 1; }
@@ -75,6 +81,12 @@ gpg --batch --verify "$f45/repodata/repomd.xml.asc" "$f45/repodata/repomd.xml" 2
     { echo "FAIL: Fedora 45's repomd.xml signature does not verify"; exit 1; }
 [[ $(cd "$f45" && echo *.rpm) == openvibes-agent-1-1.noarch.rpm ]] || { echo "FAIL: Fedora 45 does not hold the agent alone"; exit 1; }
 for f in install.sh install.ps1 openvibes.gpg openvibes.repo index.html packages.html site.css assets/wordmark-dark.svg; do [[ -s $T/site1/$f ]] || { echo "FAIL: $f missing"; exit 1; }; done
+# Windows: the newest MSI alone, its SHA-256 pinned in install.ps1.
+[[ $(cd "$T/site1/windows" && echo *) == "openvibes-agent-0.10.0-x64.msi openvibes-agent-0.10.0-x64.msi.sig" ]] ||
+    { echo "FAIL: windows holds $(ls "$T/site1/windows")"; exit 1; }
+sha=$(echo "msi 0.10.0" | sha256sum | cut -d' ' -f1)
+[[ $(grep -cxF -e "\$msiName = 'openvibes-agent-0.10.0-x64.msi'" -e "\$msiSha256 = '$sha'" "$T/site1/install.ps1") == 2 ]] ||
+    { echo "FAIL: install.ps1 does not pin the newest MSI"; exit 1; }
 # apt: a flat repository whose Release hashes Packages and is clear-signed.
 gpg --batch --verify "$T/site1/deb/InRelease" 2>/dev/null || { echo "FAIL: InRelease does not verify"; exit 1; }
 grep -q '^Package: one$' "$T/site1/deb/Packages" || { echo "FAIL: the .deb is not indexed"; exit 1; }
@@ -122,6 +134,11 @@ site "$T/src6"; package ten "$T/site6/$repo"
 bash "$ROOT/scripts/sign-rpms.sh" "$T/site6/$repo" "$T/key.pub"
 deb eleven "$T/site6/deb" unsigned
 refused 6 "an unsigned .deb"
+# An MSI without a signature: refused.
+site "$T/src10"; package sixteen "$T/site10/$repo"
+bash "$ROOT/scripts/sign-rpms.sh" "$T/site10/$repo" "$T/key.pub"
+msi 1.0.0 "$T/site10/windows" unsigned
+refused 10 "an unsigned MSI"
 # A signed message by the right key in place of a detached signature (the
 # site publishes one: InRelease): refused.
 site "$T/src7"; package twelve "$T/site7/$repo"

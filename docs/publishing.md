@@ -7,8 +7,9 @@ the signing key. The [README](../README.md) says what is published.
 
 - `install.sh`: `sudo sh -c "$(curl -fsSL https://openvibes-project.github.io/install.sh)"`
   installs the platform's administration tool and opens its Setup;
-  `curl -fsSL …/install.sh | sudo sh -s -- --agent --platform HOST --token TOKEN --ca-sha256 FP`
-  installs and enrolls an agent. The platform on Fedora 44; agents on
+  `curl -fsSL …/install.sh | sudo sh -s -- ADDRESS KEY` (the line the
+  console's Enrollment page gives; or spelled out, `--agent --platform HOST
+  --token TOKEN --ca-sha256 FP`) installs and enrolls an agent. The platform on Fedora 44; agents on
   Fedora 44 and 45, AlmaLinux and Rocky 9+, Debian 12+, Ubuntu 22.04+ and Arch;
   x86_64.
 - `rpm/fedora/44/x86_64/`: every released RPM of
@@ -24,6 +25,10 @@ the signing key. The [README](../README.md) says what is published.
   clear-signed, valid 30 days).
 - `arch/x86_64/`: a pacman repository of the agent's Arch packages
   (`openvibes.db.sig`).
+- `install.ps1`, `windows/`: the same for Windows, with the newest agent
+  release's MSI. Windows can't check our package key, so publishing checks the
+  MSI's `.sig` and writes its name and SHA-256 into `install.ps1` (which says
+  `unset` here).
 - `packages.html`: the repositories, the key, and the platform's offline
   kit.
 - `openvibes.gpg`: the package key, fingerprint
@@ -33,8 +38,8 @@ the signing key. The [README](../README.md) says what is published.
 ## How it is built
 
 No package is ever committed here. A release in openvibes-platform,
-openvibes-agent or openvibes-rules signs its packages (RPMs inside; .deb and
-Arch packages with a detached `.sig`) and checks them. Every 30
+openvibes-agent or openvibes-rules signs its packages (RPMs inside; .deb,
+Arch packages and the MSI with a detached `.sig`) and checks them. Every 30
 minutes `.github/workflows/publish.yml` compares the release list
 (`scripts/releases.sh`) with the deployed `releases.txt`; when it changed
 (or on a push or a manual run: `gh workflow run publish.yml`), it collects

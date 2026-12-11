@@ -49,7 +49,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download -R openvibes-project/openvibes-agent -p SHA256SUMS -p '*-x64.msi' -D msi
+        run: gh release download -R openvibes-project/openvibes-agent -p '*-x64.msi' -D msi
       - name: The line installs the agent; a bad key, address or MSI is refused
         shell: powershell
         run: .\tests\test-install-ps1.ps1 -Dir msi

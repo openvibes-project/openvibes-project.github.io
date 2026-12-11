@@ -261,7 +261,7 @@ ok "distribution moved by Repair; an agent from the new line gets the rules ther
 # knows the project's own.
 ADDRESS=$("$PODMAN" inspect platform --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
 KEY=$(sed -n 's/.*--token \([^ ]*\).*/\1/p' <<<"$LINE3")$(sed -n 's/.*--ca-sha256 \([^ ]*\).*/\1/p' <<<"$LINE3" |
-    tr -d : | sed 's/../\\x&/g' | xargs printf '%b' | base64 -w0 | tr '+/' '-_' | tr -d =)
+    tr -d ':\n' | sed 's/../\\x&/g' | xargs -0 printf '%b' | base64 -w0 | tr '+/' '-_' | tr -d =)
 systemd_container agent4
 out=$(in_c agent4 "$ENV sh /test/install.sh $ADDRESS '$KEY' --distribution-port 18501" 2>&1) || { echo "$out"; fail "install.sh ADDRESS KEY"; }
 AGENT4=$(sed -n 's/.*enrolled as \(agent\.[0-9a-f-]*\).*/\1/p' <<<"$out")

@@ -13,6 +13,8 @@
 #      accepts the baseline rule set;
 #   2b. a Repair moves distribution (--move-agent-ports); an agent from the
 #      new line (--distribution-port) accepts the baseline there;
+#   2c. the console's short line (ADDRESS KEY), by the platform's IP address:
+#      the agent gets the project's rule sets with none named in its config;
 #   3. refusals, each leaving no agent package behind: a wrong package-key
 #      fingerprint, a wrong CA fingerprint, a server whose certificate is
 #      not from the CA it serves, Fedora 43 and Debian 11 agents, the
@@ -33,11 +35,11 @@ IMAGE=ov-install-e2e:44
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 in_c() { "$PODMAN" exec "$1" bash -c "$2"; }
-names=(repo platform agent agent2 agent3 platform2 f43 debian11 debplatform agent-debian agent-ubuntu agent-arch agent-alma agent-fedora45 f45platform)
+names=(repo platform agent agent2 agent3 agent4 platform2 f43 debian11 debplatform agent-debian agent-ubuntu agent-arch agent-alma agent-fedora45 f45platform)
 cleanup() {
     local status=$?
     if ((status != 0)); then
-        for c in platform agent agent3; do
+        for c in platform agent agent3 agent4; do
             echo "--- $c: openvibes-ingest, openvibes-distribution, openvibes-agent"
             "$PODMAN" exec "$c" journalctl -u openvibes-ingest -u openvibes-distribution -u openvibes-agent --no-pager -n 60 2>/dev/null || true
         done
@@ -253,6 +255,24 @@ in_c agent3 'grep -qx "distribution_url = \"https://platform:18501\"" /etc/openv
 wait_for "the agent accepted the baseline rule set through port 18501" 180 platform \
     "runuser -u openvibes-admin -- openvibes-admin agent show $AGENT3 | grep -q '^rule set baseline version [0-9]'"
 ok "distribution moved by Repair; an agent from the new line gets the rules there"
+
+# 2c. The console's short line (platform #747): the platform's address and
+# one key, the token and the CA's SHA-256. No rule set is named; the agent
+# knows the project's own.
+ADDRESS=$("$PODMAN" inspect platform --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+KEY=$(sed -n 's/.*--token \([^ ]*\).*/\1/p' <<<"$LINE3")$(sed -n 's/.*--ca-sha256 \([^ ]*\).*/\1/p' <<<"$LINE3" |
+    tr -d : | sed 's/../\\x&/g' | xargs printf '%b' | base64 -w0 | tr '+/' '-_' | tr -d =)
+systemd_container agent4
+out=$(in_c agent4 "$ENV sh /test/install.sh $ADDRESS '$KEY' --distribution-port 18501" 2>&1) || { echo "$out"; fail "install.sh ADDRESS KEY"; }
+AGENT4=$(sed -n 's/.*enrolled as \(agent\.[0-9a-f-]*\).*/\1/p' <<<"$out")
+[[ -n $AGENT4 ]] || { echo "$out"; fail "no 'enrolled as' (short line)"; }
+in_c agent4 "grep -qx 'platform_url = \"https://$ADDRESS\"' /etc/openvibes-agent/agent.toml && ! grep -q rule_sets /etc/openvibes-agent/agent.toml" ||
+    { in_c agent4 'cat /etc/openvibes-agent/agent.toml'; fail "short line: agent.toml"; }
+for set in baseline baseline-alarms; do
+    wait_for "short line: the agent accepted $set" 180 platform \
+        "runuser -u openvibes-admin -- openvibes-admin agent show $AGENT4 | grep -q '^rule set $set version [0-9]'"
+done
+ok "the console's short line enrolls an agent by the platform's IP address"
 
 # 3. Refusals: each exits non-zero and installs no agent.
 refused() { # DESC REASON CONTAINER ARGS…: refused for REASON (a fixed string)

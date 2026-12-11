@@ -98,7 +98,7 @@ if compgen -G "$arch/*.pkg.tar.zst" >/dev/null; then
     gpg --batch --yes --pinentry-mode loopback --passphrase-file "$T/pass" \
         --detach-sign --output "$arch/openvibes.db.sig" "$arch/openvibes.db"
 fi
-cp install.sh "$pubkey" openvibes.repo index.html packages.html site.css "$site/"
+cp install.sh install.ps1 "$pubkey" openvibes.repo index.html packages.html site.css "$site/"
 cp -r assets "$site/"
 [[ $pubkey == openvibes.gpg ]] || cp "$pubkey" "$site/openvibes.gpg"
 echo "build-repo: ${#rpms[@]} packages in $repo"

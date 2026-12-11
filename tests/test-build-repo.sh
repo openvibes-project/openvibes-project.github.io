@@ -47,7 +47,7 @@ arch() { # NAME DIR [unsigned [VERSION]]: a minimal Arch package (VERSION-1, def
 site() { # DIR: a copy of this repository's site sources with the test key
     local dir=$1
     mkdir -p "$dir"
-    cp "$ROOT/openvibes.repo" "$ROOT/index.html" "$ROOT/packages.html" "$ROOT/site.css" "$dir/"
+    cp "$ROOT/install.ps1" "$ROOT/openvibes.repo" "$ROOT/index.html" "$ROOT/packages.html" "$ROOT/site.css" "$dir/"
     cp -r "$ROOT/assets" "$dir/"
     sed "s/^KEY_FINGERPRINT=.*/KEY_FINGERPRINT=$fpr/" "$ROOT/install.sh" > "$dir/install.sh"
     cp "$T/key.pub" "$dir/openvibes.gpg"
@@ -74,7 +74,7 @@ f45=$T/site1/rpm/fedora/45/x86_64
 gpg --batch --verify "$f45/repodata/repomd.xml.asc" "$f45/repodata/repomd.xml" 2>/dev/null ||
     { echo "FAIL: Fedora 45's repomd.xml signature does not verify"; exit 1; }
 [[ $(cd "$f45" && echo *.rpm) == openvibes-agent-1-1.noarch.rpm ]] || { echo "FAIL: Fedora 45 does not hold the agent alone"; exit 1; }
-for f in install.sh openvibes.gpg openvibes.repo index.html packages.html site.css assets/wordmark-dark.svg; do [[ -s $T/site1/$f ]] || { echo "FAIL: $f missing"; exit 1; }; done
+for f in install.sh install.ps1 openvibes.gpg openvibes.repo index.html packages.html site.css assets/wordmark-dark.svg; do [[ -s $T/site1/$f ]] || { echo "FAIL: $f missing"; exit 1; }; done
 # apt: a flat repository whose Release hashes Packages and is clear-signed.
 gpg --batch --verify "$T/site1/deb/InRelease" 2>/dev/null || { echo "FAIL: InRelease does not verify"; exit 1; }
 grep -q '^Package: one$' "$T/site1/deb/Packages" || { echo "FAIL: the .deb is not indexed"; exit 1; }

@@ -27,7 +27,7 @@ the signing key. The [README](../README.md) says what is published.
   (`openvibes.db.sig`).
 - `install.ps1`, `windows/`: the same for Windows, with the newest agent
   release's MSI. Windows can't check our package key, so publishing checks the
-  MSI's `.sig` and writes its name and SHA-256 into `install.ps1` (which says
+  MSI's `.sig` and the version inside it, and writes its name and SHA-256 into `install.ps1` (which says
   `unset` here).
 - `packages.html`: the repositories, the key, and the platform's offline
   kit.

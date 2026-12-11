@@ -21,7 +21,22 @@ function Publish([string]$name, [string]$sha) {
 }
 $good = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLower()
 Publish $msi.Name $good
-$server = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '-d', "`"$web`"" -PassThru -WindowStyle Hidden
+$server = Start-Job -ArgumentList $web, "$site/" {
+    param($web, $prefix)
+    $listener = New-Object Net.HttpListener
+    $listener.Prefixes.Add($prefix)
+    $listener.Start()
+    while ($true) {
+        $context = $listener.GetContext()
+        $file = Join-Path $web $context.Request.Url.AbsolutePath.TrimStart('/')
+        if (Test-Path -PathType Leaf $file) {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $context.Response.ContentLength64 = $bytes.Length
+            $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+        } else { $context.Response.StatusCode = 404 }
+        $context.Response.Close()
+    }
+}
 try {
     foreach ($i in 1..30) {
         try { Invoke-WebRequest -UseBasicParsing "$site/install.ps1" | Out-Null; break } catch { Start-Sleep 1 }
@@ -81,7 +96,7 @@ try {
     if (Get-ChildItem (Join-Path $env:SystemRoot 'Temp') -Filter 'openvibes-*') { Fail 'files left in Temp' }
     Write-Host 'ok the line installs the agent, pointed at the platform with its CA and token'
 } finally {
-    Stop-Process $server -Force
+    Remove-Job -Force $server
     Remove-Item -Recurse -Force $web
 }
 Write-Host 'test-install-ps1: all checks passed'

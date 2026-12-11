@@ -108,6 +108,11 @@ if compgen -G "$win/*.msi" >/dev/null; then
     msi=$(cd "$win" && printf '%s\n' *.msi | sort -V | tail -1)
     [[ $msi =~ ^openvibes-agent-[0-9]+(\.[0-9]+)+-x64\.msi$ ]] || { echo "build-repo: odd MSI name: $msi" >&2; exit 1; }
     signed_by_key "$win/$msi" || { echo "build-repo: $win/$msi is not signed with the OpenVIBES key" >&2; exit 1; }
+    # The signature does not cover the file's name: an old MSI under a newer
+    # one would be a downgrade. The version inside must be the name's.
+    inside=$(msiinfo export "$win/$msi" Property | tr -d '\r' | awk -F'\t' '$1 == "ProductName" { n = $2 } $1 == "ProductVersion" { v = $2 } END { print n, v }')
+    [[ "$msi" == "openvibes-agent-${inside#OpenVIBES Agent }-x64.msi" && $inside == "OpenVIBES Agent "* ]] ||
+        { echo "build-repo: $msi says inside it is: $inside" >&2; exit 1; }
     find "$win" -type f ! -name "$msi" ! -name "$msi.sig" -delete
     sha=$(sha256sum "$win/$msi" | cut -d' ' -f1)
     sed -i "s/^\$msiName = 'unset'/\$msiName = '$msi'/; s/^\$msiSha256 = 'unset'/\$msiSha256 = '$sha'/" "$site/install.ps1"

@@ -22,7 +22,9 @@ for repo in openvibes-platform openvibes-agent openvibes-rules; do
                         *.rpm) d=$rpm ;;
                         *.deb | *.deb.sig) d=$deb ;;
                         *.pkg.tar.zst | *.pkg.tar.zst.sig) d=$arch ;;
-                        *-x64.msi | *-x64.msi.sig) d=$win ;;
+                        *-x64.msi | *-x64.msi.sig)
+                            [[ $repo == openvibes-agent ]] || continue
+                            d=$win ;;
                         *) continue ;;
                     esac
                     [[ -f $d/$a ]] || gh release download "$tag" -R "openvibes-project/$repo" -p "$a" -D "$d"

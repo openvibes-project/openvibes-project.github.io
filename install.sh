@@ -4,9 +4,13 @@
 #       adds the signed OpenVIBES package repository, installs the platform's
 #       administration tool and opens its Setup (piped into sudo sh, it
 #       prints how to open Setup instead: a pipe is not a terminal).
+#   curl -fsSL https://openvibes-project.github.io/install.sh | sudo sh -s -- ADDRESS[:PORT] KEY
+#       installs the agent and enrolls it with the platform at ADDRESS. The
+#       console's Enrollment page gives the line; KEY is the enrollment token
+#       (43 characters) and the SHA-256 of the platform's CA (base64url, 43).
 #   curl -fsSL https://openvibes-project.github.io/install.sh | sudo sh -s -- --agent --platform HOST[:PORT] --token TOKEN --ca-sha256 FP [--rules SET,ISSUER,KEY [--alarm-rules SET,ISSUER,KEY] [--distribution-port PORT]]
-#       installs the agent and enrolls it with that platform, trusting the
-#       platform's CA only if its SHA-256 fingerprint is FP.
+#       the same, spelled out. Either way the platform's CA is trusted only
+#       if its SHA-256 fingerprint is the one in the line.
 # Safer: download it, read it, then run: sudo sh install.sh [ARGS].
 # The platform: Fedora 44. Agents: Fedora 44 and 45, AlmaLinux and Rocky 9+,
 # Debian 12+, Ubuntu 22.04+ and Arch; x86_64 only. Stops at the first
@@ -93,6 +97,8 @@ put_file() {
 usage() {
     cat >&2 <<'EOF'
 usage: install.sh                          install the platform's administration tool
+       install.sh ADDRESS[:PORT] KEY [--rules ... | --distribution-port PORT]
+                                           install an agent (the console's Enrollment page gives the line)
        install.sh --agent --platform HOST[:PORT] --token TOKEN --ca-sha256 FP [--rules SET,ISSUER,KEY [--alarm-rules SET,ISSUER,KEY] [--distribution-port PORT]]
 EOF
     exit 2
@@ -139,6 +145,26 @@ pacman_section() {
 if [ "${1:-}" = --canonical-ca ]; then [ $# = 3 ] || usage; canonical_ca "$2" "$3"; exit 0; fi
 if [ "${1:-}" = --pinned-key ]; then [ $# = 3 ] || usage; pinned_key "$2" "$3"; exit 0; fi
 if [ "${1:-}" = --pacman-section ]; then [ $# = 2 ] || usage; pacman_section "$2"; exit 0; fi
+
+# ADDRESS KEY (the console's short line): the long form's values. KEY is
+# the token, then the CA's SHA-256 as base64url, 43 characters each.
+short=''
+case ${1:-} in
+    ''|-*) ;;
+    *)
+        [ $# -ge 2 ] || usage
+        key=$2
+        case $key in *[!A-Za-z0-9_-]*) key='' ;; esac
+        [ "${#key}" = 86 ] || die "the key is not complete: copy the whole line from the console again"
+        short_platform=$1
+        token=$(printf %s "$key" | cut -c1-43)
+        fp=$(printf '%s=' "$(printf %s "$key" | cut -c44-86)" | tr '_-' '/+' | base64 -d 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+        shift 2
+        set -- --agent --platform "$short_platform" --token "$token" --ca-sha256 "$fp" "$@"
+        short=yes ;;
+esac
+# Test hook (tests/test-install-short.sh): the long form's arguments.
+if [ -n "${OPENVIBES_PRINT_ARGS:-}" ]; then printf '%s\n' "$@"; exit 0; fi
 
 mode=platform platform='' token='' fp='' rules='' alarm_rules='' dport=''
 while [ $# -gt 0 ]; do
@@ -217,7 +243,7 @@ if [ "$mode" = agent ]; then
     # The rules come from the distribution service, on 18424 unless the
     # platform chose another port.
     if [ -n "$dport" ]; then
-        [ -n "$rules" ] || die "--distribution-port needs --rules"
+        [ -n "$rules$short" ] || die "--distribution-port needs --rules"
         case $dport in
             *[!0-9]*|0*) die "--distribution-port: $dport is not a port" ;;
         esac
@@ -383,7 +409,8 @@ fi
 # so an agent reading kernel audit (its rule in rules.d: an audit-fallback
 # host) sees no program starts. Say so; never edit the host's audit rules (a
 # system setting). An eBPF host's agent does not read audit.
-if [ -n "$alarms" ] && [ -f "$audit_rule" ] && grep -Eq '^-a[[:space:]]+(task,never|never,task)' /etc/audit/audit.rules 2>/dev/null; then
+# The short line's agent has alarms with no line here: they are on by default.
+if [ -n "$alarms$short" ] && [ -f "$audit_rule" ] && grep -Eq '^-a[[:space:]]+(task,never|never,task)' /etc/audit/audit.rules 2>/dev/null; then
     say "warning: threat alarms can't fire on this host: /etc/audit/audit.rules has '-a task,never'"
     say "  fix: comment it out in /etc/audit/rules.d/audit.rules and run 'augenrules --load' (new logins and restarted services are watched; a reboot covers everything)"
 fi
@@ -395,6 +422,11 @@ distribution_url = "https://$host${dport:+:$dport}"
 id = "$rule_set"
 trusted_keys = [{ issuer_key_id = "$rule_issuer", public_key = "$rule_key" }]
 EOF
+fi
+# The short line names no rule set: the agent knows the project's own sets
+# and their key (protocol P20), and needs only where they are served.
+if [ -n "$short" ] && [ -z "$rules" ]; then
+    echo "distribution_url = \"https://$host${dport:+:$dport}\"" >> "$tmp/agent.toml"
 fi
 if [ -n "$alarms" ]; then
     cat >> "$tmp/agent.toml" <<EOF

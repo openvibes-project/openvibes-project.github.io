@@ -16,7 +16,7 @@ jobs:
     container: registry.fedoraproject.org/fedora:44
     steps:
       - name: Install tools
-        run: dnf -q -y install git ShellCheck rpm-build rpm-sign gnupg2 createrepo_c dpkg-dev pacman bsdtar zstd openssl
+        run: dnf -q -y install git ShellCheck rpm-build rpm-sign gnupg2 createrepo_c dpkg-dev pacman bsdtar zstd openssl msitools
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,6 +34,25 @@ jobs:
           bash tests/test-install-ca.sh
           bash tests/test-install-key.sh
           bash tests/test-install-pacman.sh
+          bash tests/test-install-short.sh
+
+  windows:
+    name: Windows installer (Windows PowerShell 5.1)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest agent release's MSI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download -R openvibes-project/openvibes-agent -p '*-x64.msi' -D msi
+      - name: The line installs the agent; a bad key, address or MSI is refused
+        shell: powershell
+        run: .\tests\test-install-ps1.ps1 -Dir msi
 
   install:
     name: Installer end to end (podman, systemd)

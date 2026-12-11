@@ -2,7 +2,8 @@
 # Builds the site in SITE from the released packages already collected
 # (scripts/collect.sh): RPMs in SITE/rpm/fedora/44/x86_64, .debs in
 # SITE/deb, Arch packages in SITE/arch/x86_64 (the agent RPMs are copied to
-# SITE/rpm/fedora/45/x86_64), each .deb and Arch package
+# SITE/rpm/fedora/45/x86_64), the Windows agent's MSIs in SITE/windows (only
+# the newest is kept, and install.ps1 pins it), each .deb, Arch package and MSI
 # with its detached .sig. Every package must be signed by PUBKEY (RPMs inside,
 # the others by their .sig); each repository's metadata is
 # indexed and signed (dnf repomd.xml.asc, apt InRelease, pacman
@@ -98,7 +99,25 @@ if compgen -G "$arch/*.pkg.tar.zst" >/dev/null; then
     gpg --batch --yes --pinentry-mode loopback --passphrase-file "$T/pass" \
         --detach-sign --output "$arch/openvibes.db.sig" "$arch/openvibes.db"
 fi
-cp install.sh "$pubkey" openvibes.repo index.html packages.html site.css "$site/"
+cp install.sh install.ps1 "$pubkey" openvibes.repo index.html packages.html site.css "$site/"
 cp -r assets "$site/"
+# Windows can't check our signature, so it is checked here and install.ps1
+# carries the SHA-256 of the MSI it may install.
+win=$site/windows
+if compgen -G "$win/*.msi" >/dev/null; then
+    msi=$(cd "$win" && printf '%s\n' *.msi | sort -V | tail -1)
+    [[ $msi =~ ^openvibes-agent-[0-9]+(\.[0-9]+)+-x64\.msi$ ]] || { echo "build-repo: odd MSI name: $msi" >&2; exit 1; }
+    signed_by_key "$win/$msi" || { echo "build-repo: $win/$msi is not signed with the OpenVIBES key" >&2; exit 1; }
+    # The signature does not cover the file's name: an old MSI under a newer
+    # one would be a downgrade. The version inside must be the name's.
+    inside=$(msiinfo export "$win/$msi" Property | tr -d '\r' | awk -F'\t' '$1 == "ProductName" { n = $2 } $1 == "ProductVersion" { v = $2 } END { print n, v }')
+    [[ "$msi" == "openvibes-agent-${inside#OpenVIBES Agent }-x64.msi" && $inside == "OpenVIBES Agent "* ]] ||
+        { echo "build-repo: $msi says inside it is: $inside" >&2; exit 1; }
+    find "$win" -type f ! -name "$msi" ! -name "$msi.sig" -delete
+    sha=$(sha256sum "$win/$msi" | cut -d' ' -f1)
+    sed -i "s/^\$msiName = 'unset'/\$msiName = '$msi'/; s/^\$msiSha256 = 'unset'/\$msiSha256 = '$sha'/" "$site/install.ps1"
+    [[ $(grep -cxF -e "\$msiName = '$msi'" -e "\$msiSha256 = '$sha'" "$site/install.ps1") == 2 ]] ||
+        { echo "build-repo: could not pin the MSI in install.ps1" >&2; exit 1; }
+fi
 [[ $pubkey == openvibes.gpg ]] || cp "$pubkey" "$site/openvibes.gpg"
 echo "build-repo: ${#rpms[@]} packages in $repo"

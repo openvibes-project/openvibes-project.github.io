@@ -23,6 +23,9 @@
 
   It also installs and enrolls agents; the platform console gives you that
   command with everything filled in.
+- **The Windows agent's installer, `install.ps1`.** The console gives you its
+  line too. Publishing checks the newest MSI (`windows/`) against the package
+  key and writes its SHA-256 into the script.
 - **Signed package repositories** for every release of the platform, the
   agent and the rules: RPM (`rpm/`), apt (`deb/`) and pacman (`arch/`).
 - **The package key**, `openvibes.gpg`, fingerprint
